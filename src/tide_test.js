@@ -1364,3 +1364,29 @@ test("tide's log is at info level where KWin gives one, so debug rules don't hid
   assert.ok(env.logs.includes("tide-kde: started"), env.logs);
   assert.deepEqual(printed, []);
 });
+
+test("focusing in a direction with no active window or active screen does nothing", () => {
+  const { ws, env } = start();
+  ws.activeWindow = null;
+  ws.activeScreen = null;
+  env.logs.length = 0;
+  env.press("tide-focus-right");
+  env.press("tide-focus-down");
+  assert.deepEqual(env.logs.filter((l) => l.includes("failed")), []);
+});
+
+test("removing an empty dynamic workspace drops its cached layout parts", () => {
+  const { ws, tide, env } = start();
+  // Create a dynamic workspace, open and close a window there, then leave it.
+  ws.createDesktop(ws.desktops.length, "work");
+  const dyn = ws.desktops.at(-1);
+  ws.currentDesktop = dyn;
+  const w = ws.open({ resourceClass: "foot" });
+  const prefix = `${dyn.id}|`;
+  assert.ok([...tide.parts.keys()].some((k) => k.startsWith(prefix)), "part cached while dynamic workspace is active");
+  ws.close(w);
+  env.press("tide-home");
+  assert.equal(ws.desktops.some((d) => d.id === dyn.id), false, "empty dynamic workspace removed");
+  assert.deepEqual([...tide.parts.keys()].filter((k) => k.startsWith(prefix)), [], "removed workspace's parts are cleaned up");
+});
+

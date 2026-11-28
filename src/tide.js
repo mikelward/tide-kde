@@ -1202,6 +1202,7 @@ export class Tide {
   focusWay(d, vertical) {
     const w = this.active();
     const here = w && w.output ? w.output : this.ws.activeScreen;
+    if (!here) return;
     const from = w ? box(w.frameGeometry) : this.area(here, this.ws.currentDesktop);
     const r = direction.find(vertical ? direction.turn(from) : from, here.name, this.monitors(vertical), d);
     if (!r) return;
@@ -1329,6 +1330,10 @@ export class Tide {
       if (desktop) {
         this.log(`removing ${d.name}, left empty`);
         this.ws.removeDesktop(desktop);
+        const prefix = `${desktop.id}|`;
+        for (const key of Array.from(this.parts.keys())) {
+          if (key.startsWith(prefix)) this.parts.delete(key);
+        }
       }
     }
     this.recent = this.recent.filter((id) => this.ws.desktops.some((d) => d.id === id));
