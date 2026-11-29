@@ -1390,3 +1390,81 @@ test("removing an empty dynamic workspace drops its cached layout parts", () => 
   assert.deepEqual([...tide.parts.keys()].filter((k) => k.startsWith(prefix)), [], "removed workspace's parts are cleaned up");
 });
 
+
+test("a tile move cancelled with Escape swaps nothing", () => {
+  const { ws } = start();
+  const a = ws.open();
+  const b = ws.open();
+  // Dragged over b, then cancelled: KWin puts a back where it began
+  a.moveCancel({ x: 1300, y: 300 }, { cursor: { x: 1500, y: 500 } });
+  assert.deepEqual([box(a), box(b)], [[0, 0, 1056, 1080], [1056, 0, 864, 1080]]);
+});
+
+test("a window dropped on a tile the app hasn't resized into yet swaps with it", () => {
+  const { ws } = start({ lag: true });
+  const a = ws.open();
+  const b = ws.open();
+  // Neither app has resized: both frames are where they opened
+  a.drag({ x: 1300, y: 300 }, { cursor: { x: 1500, y: 500 } });
+  ws.ack();
+  assert.deepEqual([box(a), box(b)], [[1056, 0, 864, 1080], [0, 0, 1056, 1080]]);
+});
+
+test("a maximized window moved to the next monitor stays maximized there", () => {
+  const { ws, env } = start(pairOfMonitors());
+  ws.open();
+  const m = ws.open();
+  env.press("tide-maximize");
+  env.press("tide-move-right");
+  assert.equal(m.output.name, "B");
+  assert.equal(m.maximizeMode, 3);
+  assert.deepEqual(box(m), [1920, 0, 1920, 1080]);
+});
+
+test("the keys act on the shown workspace's part once the active window is sent away", () => {
+  const { ws, env } = start();
+  const a = ws.open();
+  const b = ws.open();
+  // Sent to another workspace, it stays active, as in KWin
+  ws.open();
+  env.press("tide-send-2");
+  env.press("tide-grow");
+  assert.deepEqual([box(a), box(b)], [[0, 0, 1104, 1080], [1104, 0, 816, 1080]]);
+});
+
+test("left and right follow where tide put the tiles, before the apps have resized", () => {
+  const { ws, env } = start(Object.assign(pairOfMonitors(), { lag: true }));
+  const a1 = ws.open();
+  const a2 = ws.open();
+  ws.activeWindow = a1;
+  env.press("tide-focus-right");
+  assert.equal(ws.activeWindow, a2);
+  env.press("tide-focus-left");
+  assert.equal(ws.activeWindow, a1);
+  env.press("tide-move-right");
+  ws.ack();
+  assert.deepEqual([box(a2), box(a1)], [[0, 0, 1056, 1080], [1056, 0, 864, 1080]]);
+});
+
+test("a window that closes before landing on another monitor leaves nothing behind", () => {
+  const { ws, env, tide } = start(pairOfMonitors());
+  const a1 = ws.open();
+  ws.open();
+  ws.activeWindow = a1;
+  // KWin's window rules can keep a window on its monitor, and an app
+  // resizing to its new one moves it later: either way it may not land
+  ws.refuseScreens = true;
+  env.press("tide-move-right");
+  env.press("tide-move-right");
+  ws.close(a1);
+  assert.equal(tide.landings.size, 0);
+});
+
+test("sending a window to the monitor it's on changes nothing, as in KWin", () => {
+  const ws = new FakeWorkspace(pairOfMonitors());
+  const w = new FakeWindow(ws);
+  let moved = 0;
+  w.outputChanged.connect(() => moved++);
+  ws.sendClientToScreen(w, w.output);
+  assert.equal(moved, 0);
+});
