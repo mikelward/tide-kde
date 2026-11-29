@@ -159,12 +159,31 @@ export class FakeWindow {
     if (this._frame.width !== start.width || this._frame.x !== start.x) return;
     this.frameGeometryChanged.emit();
   }
+  // A move cancelled, as with Escape, after dragging the window to `box`
+  // with the cursor at `cursor`: as KWin's finishInteractiveMoveResize, the
+  // window goes back where it began, at once as a move needs no resize,
+  // before KWin says it finished.
+  moveCancel(box, { cursor = null } = {}) {
+    this.move = true;
+    this.interactiveMoveResizeStarted.emit();
+    const start = this._frame;
+    this._frame = Object.assign({}, start, { x: box.x ?? start.x, y: box.y ?? start.y });
+    if (cursor) this.ws.cursorPos = cursor;
+    this.move = false;
+    this.frameGeometryAboutToChange.emit();
+    this._frame = start;
+    this.frameGeometryChanged.emit();
+    this.interactiveMoveResizeFinished.emit();
+  }
   // An interactive drag that ends at `box`, with the cursor at `cursor`.
   drag(box, { resize = false, cursor = null } = {}) {
     this.resize = resize;
     this.move = !resize;
     this.interactiveMoveResizeStarted.emit();
-    this.frameGeometry = Object.assign({}, this.frameGeometry, box);
+    const g = Object.assign({}, this.frameGeometry, box);
+    // A move asks no resize of the app, so its frame moves at once
+    if (resize) this.frameGeometry = g;
+    else this._frame = g;
     if (cursor) this.ws.cursorPos = cursor;
     this.resize = false;
     this.move = false;
@@ -175,6 +194,8 @@ export class FakeWindow {
 export class FakeWorkspace {
   constructor({ outputs = [{ name: "out-1", x: 0, y: 0, width: 1920, height: 1080 }], desktops = ["Desktop 1"], lag = false } = {}) {
     this.lag = lag;
+    // Whether a window rule keeps each window on its monitor
+    this.refuseScreens = false;
     this.screens = outputs.map((o) => ({ name: o.name, geometry: { x: o.x, y: o.y, width: o.width, height: o.height } }));
     this.activeScreen = this.screens[0];
     this.desktops = [];
@@ -301,7 +322,13 @@ export class FakeWorkspace {
     this.desktops = this.desktops.filter((x) => x !== d);
     this.desktopsChanged.emit();
   }
+  // As KWin's Window::sendToOutput: nothing to a window's own output, or
+  // one a window rule keeps on its own (`refuseScreens`); a maximized or
+  // fullscreen window stays so on the new one.
   sendClientToScreen(w, output) {
+    if (this.refuseScreens || w.output === output) return;
+    if (w.fullScreen) w._frame = Object.assign({}, output.geometry);
+    else if (w.maximizeMode === 3) w._frame = this.clientArea(this.MaximizeArea, output);
     w.setOutput(output);
   }
   slotSwitchToRightScreen() {

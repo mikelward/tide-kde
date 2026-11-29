@@ -556,6 +556,7 @@ export class Tide {
     const app = this.watched.delete(id);
     this.dragFrom.delete(id);
     this.boxes.delete(id);
+    this.landings.delete(id);
     this.tellEdges(id, layout.FLOATING);
     this.history = this.history.filter((x) => x !== id);
     this.marks = this.marks.filter((m) => m !== id);
@@ -1014,15 +1015,26 @@ export class Tide {
       if (from.asked) this.restoreShare(part, from.share);
       // Where KWin last had it going, which its frame may not have reached
       else this.resized(w, key, from, from.last || w.frameGeometry);
+    } else if (this.moveCancelled(w, from)) {
+      this.log(`move of ${this.describe(w)} cancelled, so it swaps with nothing`);
     } else {
       const c = this.ws.cursorPos;
-      const target = windows.find((o) => {
-        const g = o.frameGeometry;
-        return o !== w && c.x >= g.x && c.x < g.x + g.width && c.y >= g.y && c.y < g.y + g.height;
-      });
+      // Where tide put each tile, which its frame may not have reached
+      const target = windows.find((o) => o !== w && contains(this.where(o), c));
       if (target) layout.swapWindows(part, id, idOf(target));
     }
     this.relayout(key);
+  }
+
+  // Whether a move of `w`, begun at box `from`, was cancelled, as with
+  // Escape. KWin says only that it finished, but a cancel first puts the
+  // window back where it began (Window::finishInteractiveMoveResize), at
+  // once, as a move asks no resize of the app (XdgSurfaceWindow::
+  // moveResizeInternal). A window let go where it began swaps with nothing
+  // either way: the pointer that carried it is over it.
+  moveCancelled(w, from) {
+    const g = w.frameGeometry;
+    return g.x === from.x && g.y === from.y;
   }
 
   // --- What the keys act on ---------------------------------------------
@@ -1033,13 +1045,16 @@ export class Tide {
   }
 
   // The part the keys act on: the active window's, or the current desktop's
-  // on the active monitor.
+  // on the active monitor. A window sent to another desktop stays active
+  // in KWin (Window::setDesktops), so its part counts only while its
+  // desktop is shown.
   activeKey() {
     const w = this.ws.activeWindow;
+    const desktop = this.ws.currentDesktop;
     const key = w ? this.partKey(w) : null;
-    if (key !== null && this.candidate(w)) return key;
+    if (key !== null && this.candidate(w) && desktop && key.split("|")[0] === String(desktop.id)) return key;
     const output = this.ws.activeScreen;
-    return output ? `${this.ws.currentDesktop.id}|${output.name}` : null;
+    return output && desktop ? `${desktop.id}|${output.name}` : null;
   }
 
   activePart() {
@@ -1082,12 +1097,8 @@ export class Tide {
   }
 
   // Where the active part's tiles and focus are, for cycle.js.
-  // A part on a desktop not shown, as the active window's is just after a
-  // switch, is none.
   heldHere() {
-    let key = this.activeKey();
-    const shown = this.ws.currentDesktop;
-    if (key !== null && (!shown || key.split("|")[0] !== String(shown.id))) key = null;
+    const key = this.activeKey();
     const windows = key === null ? [] : this.tiledIn(key);
     const w = this.active();
     return { key, windows, order: windows.map(idOf), active: w ? idOf(w) : null };
@@ -1190,7 +1201,7 @@ export class Tide {
         output: o,
         area,
         box: area,
-        tiles: this.tiledIn(`${desktop.id}|${o.name}`, byId).map((w) => ({ box: box(w.frameGeometry), window: w })),
+        tiles: this.tiledIn(`${desktop.id}|${o.name}`, byId).map((w) => ({ box: box(this.where(w)), window: w })),
       };
     });
     return vertical ? direction.turned(list) : list;
@@ -1203,7 +1214,7 @@ export class Tide {
     const w = this.active();
     const here = w && w.output ? w.output : this.ws.activeScreen;
     if (!here) return;
-    const from = w ? box(w.frameGeometry) : this.area(here, this.ws.currentDesktop);
+    const from = w ? box(this.where(w)) : this.area(here, this.ws.currentDesktop);
     const r = direction.find(vertical ? direction.turn(from) : from, here.name, this.monitors(vertical), d);
     if (!r) return;
     if (r.tile) this.focus(r.tile.window);
@@ -1230,7 +1241,7 @@ export class Tide {
     const w = this.active();
     if (!w || !w.output) return;
     const monitors = this.monitors(vertical);
-    const at = box(w.frameGeometry);
+    const at = box(this.where(w));
     const from = vertical ? direction.turn(at) : at;
     if (this.tiled(w)) {
       const r = direction.find(from, w.output.name, monitors, d);
@@ -1249,6 +1260,9 @@ export class Tide {
     const next = cur ? direction.nextMonitor(cur, monitors, d) : null;
     if (!next) return;
     this.ws.sendClientToScreen(w, next.output);
+    // KWin keeps a maximized or fullscreen window so on the new monitor
+    // (Window::sendToOutput); placing it would resize it.
+    if (w.maximizeMode || w.fullScreen) return;
     const b = direction.place(at, cur.area, next.area);
     w.frameGeometry = { x: b.x, y: b.y, width: b.w, height: b.h };
   }

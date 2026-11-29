@@ -386,7 +386,10 @@ master, and a lone window's when it's narrower than the monitor.
   (`Window::finishInteractiveMoveResize`). So an asking after the last
   step is a cancel. An X11 window's resize goes another way
   (`X11Window::doInteractiveResizeSync`), so its cancel ends as letting go
-  does *(unverified)*.
+  does *(unverified)*. A move cancelled puts the window back where it
+  began before KWin says it finished, at once, as a move asks no resize
+  (`XdgSurfaceWindow::moveResizeInternal`); one back where it began
+  swaps with nothing.
 
 **What differs from tide's standard, and why:**
 
