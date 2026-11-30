@@ -383,7 +383,9 @@ class InstallTest(KWinTest):
         with open(os.path.join(tide, "appearance.local.json"), "w", encoding="utf-8") as f:
             f.write('{"shadowSize": 20}')
         r = subprocess.run(["node", os.path.join(ROOT, "scripts", "setup.mjs")], env=self.env, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        # KWin is stopped, so tide can't start yet
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("it starts at the next login", r.stderr)
         # What Plasma's session takes from the script as it starts
         script = os.path.join(self.home, ".config", "plasma-workspace", "env", "tide-kde.sh")
         r = subprocess.run(["sh", "-c", '. "$1" && printf %s "$QT_PLUGIN_PATH"', "sh", script], env=self.env, capture_output=True, text=True)

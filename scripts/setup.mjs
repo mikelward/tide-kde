@@ -13,8 +13,8 @@
 // pushes them into the running session, as scripts' setup-kde does with its
 // own.
 //
-// Only kreadconfig6, kwriteconfig6 and qdbus6 are run, so `plan` tests
-// with no Plasma. Plasma reads its shortcuts as the session starts, so
+// Only kreadconfig6, kwriteconfig6 and gdbus are run, so `plan` tests
+// with no Plasma. It exits 1 if a step couldn't be done, having said which. Plasma reads its shortcuts as the session starts, so
 // they take effect at the next login. The script starts now, if KWin is
 // running, so its shortcuts are there for a live apply to bind.
 import { execFileSync } from "node:child_process";
@@ -291,6 +291,47 @@ export function scriptPath(env, home, exists) {
   return dirs.map((d) => join(d, "kwin", "scripts", "tide", "contents", "code", "main.js")).find(exists) ?? null;
 }
 
+// gdbus's arguments for a call on the session bus. Each argument goes as a
+// quoted GVariant string, which JSON's quoting is: gdbus would otherwise
+// quote one it can't parse without escaping its backslashes. gdbus, not
+// qdbus6, as every distro ships it with GLib, where qdbus6 is Debian's name
+// alone (Fedora's is qdbus-qt6), and scripts' setup installs it.
+export function gdbusArgs(dest, path, method, args) {
+  return ["call", "--session", "--dest", dest, "--object-path", path, "--method", method,
+    ...args.map((a) => JSON.stringify(String(a)))];
+}
+
+const ESCAPES = { a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+
+// The value of a reply as gdbus prints it, `(value,)`: a boolean, a number
+// or a string; undefined for a reply with none, `()`.
+export function gdbusValue(text) {
+  const t = text.trim();
+  if (t === "()") return undefined;
+  if (!t.startsWith("(") || !t.endsWith(",)")) throw new Error(`gdbus replied ${JSON.stringify(t)}`);
+  const v = t.slice(1, -2).trim();
+  if (v === "true" || v === "false") return v === "true";
+  if (/^-?\d+$/.test(v)) return Number(v);
+  const quote = v[0];
+  if ((quote !== "'" && quote !== '"') || v.at(-1) !== quote) throw new Error(`gdbus replied ${JSON.stringify(t)}`);
+  let out = "";
+  for (let i = 1; i < v.length - 1; i++) {
+    if (v[i] !== "\\") {
+      out += v[i];
+      continue;
+    }
+    const c = v[++i];
+    if (c === "u" || c === "U") {
+      const n = c === "u" ? 4 : 8;
+      out += String.fromCodePoint(parseInt(v.slice(i + 1, i + 1 + n), 16));
+      i += n;
+    } else {
+      out += ESCAPES[c] ?? c;
+    }
+  }
+  return out;
+}
+
 // Starts tide's script in the running KWin, unless it's running already,
 // and returns once it has run, its shortcuts registered. Turned on in
 // kwinrc, KWin would load it only once it next reads its settings, 200 ms
@@ -298,19 +339,18 @@ export function scriptPath(env, home, exists) {
 // `Workspace::reconfigure`, `Scripting::start`), too late for the live
 // apply that follows. Run over D-Bus, `Script::run` replies once KWin has
 // evaluated it. A script that throws as it starts is deleted, so it's
-// asked for again. Returns what it did, to say.
-export function startScript(qdbus, path) {
-  if (qdbus(["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.isScriptLoaded", "tide"]).trim() === "true") {
-    return "running";
-  }
+// asked for again. `call(dest, path, method, ...args)` makes a D-Bus call
+// and gives its reply's value. Returns what it did, to say.
+export function startScript(call, path) {
+  const loaded = () => call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.isScriptLoaded", "tide");
+  if (loaded() === true) return "running";
   if (path === null) return "missing";
-  const id = qdbus(["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", path, "tide"]).trim();
+  const id = call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", path, "tide");
   // -1: KWin loaded it since it was asked, so it starts on its own.
-  if (id === "-1") return "running";
-  if (!/^\d+$/.test(id)) throw new Error(`KWin gave ${JSON.stringify(id)} for the script's number`);
-  qdbus(["org.kde.KWin", `/Scripting/Script${id}`, "org.kde.kwin.Script.run"]);
-  const running = qdbus(["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.isScriptLoaded", "tide"]).trim();
-  return running === "true" ? "started" : "failed";
+  if (id === -1) return "running";
+  if (!Number.isInteger(id) || id < 0) throw new Error(`KWin gave ${JSON.stringify(id)} for the script's number`);
+  call("org.kde.KWin", `/Scripting/Script${id}`, "org.kde.kwin.Script.run");
+  return loaded() === true ? "started" : "failed";
 }
 
 // The text of `path`, or null when there's no such file.
@@ -335,15 +375,23 @@ function main() {
     console.error("--batch needs a file");
     process.exit(2);
   }
+  const call = (dest, path, method, ...args) => gdbusValue(run("gdbus", gdbusArgs(dest, path, method, args)));
+  const shell = (script) => call("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", script);
+  // A step that couldn't be done says so, and setup exits 1 after the rest.
+  let failed = 0;
+  const problem = (message) => {
+    console.error(message);
+    failed++;
+  };
   const read = (file, group, key) => {
     const v = run("kreadconfig6", ["--file", file, "--group", group, "--key", key]).replace(/\n$/, "");
     return v === "" ? null : v;
   };
   let image = null;
   try {
-    image = run("qdbus6", ["org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", WALLPAPER_SCRIPT]).trim();
+    image = String(shell(WALLPAPER_SCRIPT) ?? "").trim();
   } catch (e) {
-    console.error(`couldn't ask Plasma for the desktop's wallpaper (${e.stderr || e.message}), so the lock screen keeps its own`);
+    problem(`couldn't ask Plasma for the desktop's wallpaper (${String(e.stderr || e.message).trim()}), so the lock screen keeps its own`);
   }
   // Qt's own plugin directory, for a decoration installed for everyone.
   // Without qtpaths6 only the user's own is looked in.
@@ -371,34 +419,35 @@ function main() {
   if (dry) return;
   if (batch) appendFileSync(batch, batchLines(shortcutEntries(read)));
   try {
-    const started = startScript((args) => run("qdbus6", args), scriptPath(process.env, homedir(), existsSync));
+    const started = startScript(call, scriptPath(process.env, homedir(), existsSync));
     if (started === "started") console.log("Started tide in this session.");
-    if (started === "failed") console.error("tide stopped as it started; journalctl --user -b -g main.js says why");
-    if (started === "missing") console.error("tide's script isn't installed, so it can't start: make install puts it in");
+    if (started === "failed") problem("tide stopped as it started; journalctl --user -b -g main.js says why");
+    if (started === "missing") problem("tide's script isn't installed, so it can't start: make install puts it in");
   } catch (e) {
-    console.error(`couldn't start tide in this session (${e.stderr || e.message}); it starts at the next login`);
+    problem(`couldn't start tide in this session (${String(e.stderr || e.message).trim()}); it starts at the next login`);
   }
   try {
-    run("qdbus6", ["org.kde.KWin", "/KWin", "reconfigure"]);
+    call("org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure");
   } catch (e) {
-    console.error(`couldn't have KWin read its settings again (${e.stderr || e.message}); they apply at the next login`);
+    problem(`couldn't have KWin read its settings again (${String(e.stderr || e.message).trim()}); they apply at the next login`);
   }
   try {
-    run("qdbus6", ["org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", WIDGET_SCRIPT]);
+    shell(WIDGET_SCRIPT);
   } catch (e) {
-    console.error(`couldn't put the layout widget on a panel (${e.stderr || e.message}); add "tide Layout" from Add Widgets`);
+    problem(`couldn't put the layout widget on a panel (${String(e.stderr || e.message).trim()}); add "tide Layout" from Add Widgets`);
   }
   try {
-    run("qdbus6", ["org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", PLACE_SCRIPT]);
+    shell(PLACE_SCRIPT);
   } catch (e) {
-    console.error(`couldn't move the layout widget next to the Pager (${e.stderr || e.message}); drag it there in Edit Mode`);
+    problem(`couldn't move the layout widget next to the Pager (${String(e.stderr || e.message).trim()}); drag it there in Edit Mode`);
   }
   try {
-    run("qdbus6", ["org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", PAGER_SCRIPT]);
+    shell(PAGER_SCRIPT);
   } catch (e) {
-    console.error(`couldn't have the Pager show the workspaces' names (${e.stderr || e.message}); set Text to "Desktop name" in Configure Pager`);
+    problem(`couldn't have the Pager show the workspaces' names (${String(e.stderr || e.message).trim()}); set Text to "Desktop name" in Configure Pager`);
   }
   if (!batch) console.log("tide's keys take over from Plasma's at the next login.");
+  if (failed > 0) process.exit(1);
 }
 
 // Whether node was run on this file, rather than a test importing it. The

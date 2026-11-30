@@ -42,7 +42,7 @@ jobs:
       - run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates git kwin-wayland kwin-common kpackagetool6 libkf6config-bin foot qdbus-qt6 dbus python3 nodejs make \
+            ca-certificates git kwin-wayland kwin-common kpackagetool6 libkf6config-bin foot qdbus-qt6 libglib2.0-bin dbus python3 nodejs make \
             g++ cmake extra-cmake-modules qt6-base-dev qt6-declarative-dev libkdecorations3-dev libkf6coreaddons-dev libkf6config-dev \
             gcc pkgconf libwayland-dev libwayland-bin plasma-wayland-protocols python3-dbus python3-gi
       - uses: actions/checkout@v4
@@ -64,7 +64,7 @@ jobs:
       - run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates git kwin-wayland kwin-common kpackagetool6 libkf6config-bin plasma-desktop foot qdbus-qt6 dbus python3 nodejs make
+            ca-certificates git kwin-wayland kwin-common kpackagetool6 libkf6config-bin plasma-desktop foot qdbus-qt6 libglib2.0-bin dbus python3 nodejs make
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

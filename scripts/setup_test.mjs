@@ -13,6 +13,8 @@ import {
   batchLines,
   decorationInstalled,
   formatEntry,
+  gdbusArgs,
+  gdbusValue,
   lockWallpaper,
   parseEntry,
   plan,
@@ -226,11 +228,11 @@ test("the batch releases a key a former default held, so the session lets it go 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 // What `node <script> --dry-run` prints, with stubs for KDE's tools: a
-// kreadconfig6 that finds nothing set, and a qdbus6 with no Plasma to ask.
+// kreadconfig6 that finds nothing set, and a gdbus with no Plasma to ask.
 function dryRun(script) {
   const bin = mkdtempSync(join(tmpdir(), "tide-kde-setup-bin-"));
   try {
-    for (const [tool, status] of [["kreadconfig6", 0], ["qdbus6", 1]]) {
+    for (const [tool, status] of [["kreadconfig6", 0], ["gdbus", 1]]) {
       writeFileSync(join(bin, tool), `#!/bin/sh\nexit ${status}\n`);
       chmodSync(join(bin, tool), 0o755);
     }
@@ -265,31 +267,30 @@ test("setup runs from a checkout reached through a link", () => {
 });
 
 // A KWin over D-Bus that has the scripts in `loaded`, and numbers the next
-// one `next`, keeping each call made of it.
+// one `next`, keeping each call made of it. A script that `throws` is
+// deleted as it runs, as KWin does.
 function fakeKWin(loaded = [], next = 3, throws = false) {
   const calls = [];
-  const qdbus = (args) => {
-    calls.push(args.join(" "));
-    const [, path, method, ...rest] = args;
-    if (method === "org.kde.kwin.Scripting.isScriptLoaded") return `${loaded.includes(rest[0])}\n`;
+  const call = (dest, path, method, ...args) => {
+    calls.push([dest, path, method, ...args].join(" "));
+    if (method === "org.kde.kwin.Scripting.isScriptLoaded") return loaded.includes(args[0]);
     if (method === "org.kde.kwin.Scripting.loadScript") {
-      if (loaded.includes(rest[1])) return "-1\n";
-      loaded.push(rest[1]);
-      return `${next}\n`;
+      if (loaded.includes(args[1])) return -1;
+      loaded.push(args[1]);
+      return next;
     }
     if (method === "org.kde.kwin.Script.run" && path === `/Scripting/Script${next}`) {
-      // KWin deletes a script that throws
       if (throws) loaded.splice(loaded.indexOf("tide"), 1);
-      return "";
+      return undefined;
     }
-    throw new Error(`unexpected call: ${args.join(" ")}`);
+    throw new Error(`unexpected call: ${calls.at(-1)}`);
   };
-  return { qdbus, calls };
+  return { call, calls };
 }
 
 test("tide's script starts in this session, and is run before setup returns", () => {
   const kwin = fakeKWin();
-  assert.equal(startScript(kwin.qdbus, "/data/kwin/scripts/tide/contents/code/main.js"), "started");
+  assert.equal(startScript(kwin.call, "/data/kwin/scripts/tide/contents/code/main.js"), "started");
   assert.deepEqual(kwin.calls.slice(1), [
     "org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript /data/kwin/scripts/tide/contents/code/main.js tide",
     "org.kde.KWin /Scripting/Script3 org.kde.kwin.Script.run",
@@ -298,19 +299,37 @@ test("tide's script starts in this session, and is run before setup returns", ()
 });
 
 test("tide's script that throws as it starts is reported", () => {
-  assert.equal(startScript(fakeKWin([], 3, true).qdbus, "/data/main.js"), "failed");
+  assert.equal(startScript(fakeKWin([], 3, true).call, "/data/main.js"), "failed");
 });
 
 test("tide's script already running is left as it is", () => {
   const kwin = fakeKWin(["tide"]);
-  assert.equal(startScript(kwin.qdbus, "/data/main.js"), "running");
+  assert.equal(startScript(kwin.call, "/data/main.js"), "running");
   assert.equal(kwin.calls.length, 1, kwin.calls.join("\n"));
 });
 
 test("tide's script not installed isn't started", () => {
   const kwin = fakeKWin();
-  assert.equal(startScript(kwin.qdbus, null), "missing");
+  assert.equal(startScript(kwin.call, null), "missing");
   assert.equal(kwin.calls.length, 1, kwin.calls.join("\n"));
+});
+
+test("a D-Bus call's arguments reach gdbus as quoted strings, backslashes and all", () => {
+  assert.deepEqual(gdbusArgs("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", ["/a b/main.js", 'x = "\\n";\n']), [
+    "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/Scripting",
+    "--method", "org.kde.kwin.Scripting.loadScript", '"/a b/main.js"', '"x = \\"\\\\n\\";\\n"',
+  ]);
+});
+
+test("a reply gdbus prints is read back as its value", () => {
+  assert.equal(gdbusValue("(true,)\n"), true);
+  assert.equal(gdbusValue("(false,)"), false);
+  assert.equal(gdbusValue("(3,)"), 3);
+  assert.equal(gdbusValue("(-1,)"), -1);
+  assert.equal(gdbusValue("()\n"), undefined);
+  assert.equal(gdbusValue("('file:///home/a b/w.png',)"), "file:///home/a b/w.png");
+  assert.equal(gdbusValue(`("it's \\"x\\"\\n\\\\ \\u00e9",)`), 'it\'s "x"\n\\ \u00e9');
+  assert.throws(() => gdbusValue("Error: no such name"));
 });
 
 test("tide's script is found where kpackagetool6 puts it, the user's own first", () => {

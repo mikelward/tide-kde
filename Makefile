@@ -143,8 +143,12 @@ dist: $(SCRIPT) unshallow-check
 
 # Has a running KWin reload its scripts. Where KWin isn't running (setup run
 # from a console or another desktop), there's nothing to reload: Plasma's
-# next login loads what's installed.
-RELOAD_KWIN = if qdbus6 org.kde.KWin >/dev/null 2>&1; then qdbus6 org.kde.KWin /KWin reconfigure; \
+# next login loads what's installed. Asked through gdbus, which every
+# distro ships with GLib, where qdbus6 is Debian's name alone (Fedora's is
+# qdbus-qt6).
+RELOAD_KWIN = if ! command -v gdbus >/dev/null 2>&1; then \
+	echo "gdbus isn't installed, so tide loads at the next Plasma login"; \
+	elif gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.reconfigure >/dev/null 2>&1; then :; \
 	else echo "KWin isn't running, so tide loads at the next Plasma login"; fi
 
 # Has your systemd read the units again. Where it isn't running for you,
