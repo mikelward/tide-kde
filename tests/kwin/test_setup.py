@@ -34,7 +34,9 @@ class SetupTest(KWinTest):
         self.stop()
         r = subprocess.run(["node", os.path.join(ROOT, "scripts", "setup.mjs")], env=self.env,
                            capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        # With KWin stopped, it says tide starts at the next login
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("it starts at the next login", r.stderr)
         self.start_kwin()
         after = self.keys()
         self.assertEqual(after["tide-zoom"], [ALT | TAB])
@@ -58,8 +60,10 @@ class SetupStartsTideTest(KWinTest):
         self.assertNotIn("tide-zoom", SetupTest.keys(self))
         r = subprocess.run(["node", os.path.join(ROOT, "scripts", "setup.mjs")], env=self.env,
                            capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Started tide in this session.", r.stdout)
+        # Only Plasma's steps fail, as there's no plasmashell here
+        kwin = [l for l in r.stderr.splitlines() if "widget" not in l and "Pager" not in l and "wallpaper" not in l]
+        self.assertEqual(kwin, [], r.stderr)
         # No wait: setup returns once KWin has run the script
         self.assertIn("tide-zoom", SetupTest.keys(self))
         self.log.wait(lambda l: "tide-kde: started" in l, "tide started")

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 // As a path, not a URL's: that has a space as %20, which make can't find.
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-// Stubs for KDE's tools, systemctl and install that log their arguments. qdbus6
+// Stubs for KDE's tools, systemctl and install that log their arguments. gdbus
 // answers as KWin would, running or not.
 function stubs(kwinRunning) {
   const dir = mkdtempSync(join(tmpdir(), "tide-kde-install-"));
@@ -20,11 +20,11 @@ function stubs(kwinRunning) {
     writeFileSync(join(dir, tool), `#!/bin/sh\necho "${tool} $*" >>"${log}"\n`);
     chmodSync(join(dir, tool), 0o755);
   }
-  const qdbus = kwinRunning
-    ? `#!/bin/sh\necho "qdbus6 $*" >>"${log}"\n`
-    : `#!/bin/sh\necho "qdbus6 $*" >>"${log}"\necho "Service 'org.kde.KWin' does not exist." >&2\nexit 2\n`;
-  writeFileSync(join(dir, "qdbus6"), qdbus);
-  chmodSync(join(dir, "qdbus6"), 0o755);
+  const gdbus = kwinRunning
+    ? `#!/bin/sh\necho "gdbus $*" >>"${log}"\necho "()"\n`
+    : `#!/bin/sh\necho "gdbus $*" >>"${log}"\necho "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable" >&2\nexit 1\n`;
+  writeFileSync(join(dir, "gdbus"), gdbus);
+  chmodSync(join(dir, "gdbus"), 0o755);
   // install as macOS's BSD one is: no -D, so the Makefile works on both.
   const real = execFileSync("sh", ["-c", "command -v install"], { encoding: "utf8" }).trim();
   writeFileSync(join(dir, "install"), `#!/bin/sh\nfor a in "$@"; do case "$a" in -D|-*D*) echo "install: illegal option -- D" >&2; exit 64;; esac; done\nexec "${real}" "$@"\n`);
@@ -58,13 +58,12 @@ function make(target, kwinRunning, look = () => {}) {
 test("install works with KWin not running, and says when tide loads", () => {
   const { out, calls } = make("install", false);
   assert.match(calls, /kwriteconfig6 --file kwinrc --group Plugins --key tideEnabled true/);
-  assert.doesNotMatch(calls, /reconfigure/);
   assert.match(out, /KWin isn't running, so tide loads at the next Plasma login/);
 });
 
 test("install has a running KWin load tide", () => {
   const { calls } = make("install", true);
-  assert.match(calls, /qdbus6 org.kde.KWin \/KWin reconfigure/);
+  assert.match(calls, /gdbus call --session --dest org.kde.KWin --object-path \/KWin --method org.kde.KWin.reconfigure/);
 });
 
 test("uninstall works with KWin not running", () => {

@@ -176,7 +176,9 @@ change. Plasma reads its shortcuts as the session starts; `--batch FILE`
 also adds them to FILE for scripts' `kdeshortcut.py` (mikelward/scripts),
 which applies them to the running session, as its `setup-kde` does. So
 that tide's are there to apply, setup starts the script in the running
-KWin, if it isn't running yet.
+KWin, if it isn't running yet. It reaches KWin and Plasma with `gdbus`
+(GLib's, which scripts' `setup` installs), and exits 1 if a step couldn't
+be done, having said which.
 
 ## Settings
 
@@ -215,7 +217,7 @@ tide's face on it needs a change to Plasma (SPEC.md §4.7).
 
 `make test-kwin` needs `kwin_wayland`, KWin's package structures
 (Debian's and Ubuntu's `kwin-common`), `kpackagetool6`, `kreadconfig6`
-and `kwriteconfig6`, `foot`, `qdbus6`, `dbus-run-session`, Python 3 and
+and `kwriteconfig6`, `foot`, `qdbus6`, `gdbus`, `dbus-run-session`, Python 3 and
 Node; what the decoration builds with (Decoration, above); and, for the
 tests' pointer, a C compiler, `wayland-scanner`, `pkg-config`, libwayland's
 headers and plasma-wayland-protocols; and, for the stand-in for systemd,
