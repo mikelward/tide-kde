@@ -15,7 +15,8 @@
 //
 // Only kreadconfig6, kwriteconfig6 and qdbus6 are run, so `plan` tests
 // with no Plasma. Plasma reads its shortcuts as the session starts, so
-// they take effect at the next login.
+// they take effect at the next login. The script starts now, if KWin is
+// running, so its shortcuts are there for a live apply to bind.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -282,6 +283,36 @@ export function decorationInstalled(env, home, qtDirs, exists) {
   return dirs.some((d) => exists(join(d, "org.kde.kdecoration3", "org.tide.decoration.so")));
 }
 
+// Where KWin finds tide's script, as kpackagetool6 installs it: the first
+// data directory, the user's own then the system's, that has it.
+export function scriptPath(env, home, exists) {
+  const dirs = [env.XDG_DATA_HOME || join(home, ".local", "share")]
+    .concat((env.XDG_DATA_DIRS || "/usr/local/share:/usr/share").split(":").filter((d) => d !== ""));
+  return dirs.map((d) => join(d, "kwin", "scripts", "tide", "contents", "code", "main.js")).find(exists) ?? null;
+}
+
+// Starts tide's script in the running KWin, unless it's running already,
+// and returns once it has run, its shortcuts registered. Turned on in
+// kwinrc, KWin would load it only once it next reads its settings, 200 ms
+// after `reconfigure`, and run it after that (KWin's
+// `Workspace::reconfigure`, `Scripting::start`), too late for the live
+// apply that follows. Run over D-Bus, `Script::run` replies once KWin has
+// evaluated it. A script that throws as it starts is deleted, so it's
+// asked for again. Returns what it did, to say.
+export function startScript(qdbus, path) {
+  if (qdbus(["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.isScriptLoaded", "tide"]).trim() === "true") {
+    return "running";
+  }
+  if (path === null) return "missing";
+  const id = qdbus(["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", path, "tide"]).trim();
+  // -1: KWin loaded it since it was asked, so it starts on its own.
+  if (id === "-1") return "running";
+  if (!/^\d+$/.test(id)) throw new Error(`KWin gave ${JSON.stringify(id)} for the script's number`);
+  qdbus(["org.kde.KWin", `/Scripting/Script${id}`, "org.kde.kwin.Script.run"]);
+  const running = qdbus(["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.isScriptLoaded", "tide"]).trim();
+  return running === "true" ? "started" : "failed";
+}
+
 // The text of `path`, or null when there's no such file.
 function readText(path) {
   try {
@@ -339,6 +370,14 @@ function main() {
   }
   if (dry) return;
   if (batch) appendFileSync(batch, batchLines(shortcutEntries(read)));
+  try {
+    const started = startScript((args) => run("qdbus6", args), scriptPath(process.env, homedir(), existsSync));
+    if (started === "started") console.log("Started tide in this session.");
+    if (started === "failed") console.error("tide stopped as it started; journalctl --user -b -g main.js says why");
+    if (started === "missing") console.error("tide's script isn't installed, so it can't start: make install puts it in");
+  } catch (e) {
+    console.error(`couldn't start tide in this session (${e.stderr || e.message}); it starts at the next login`);
+  }
   try {
     run("qdbus6", ["org.kde.KWin", "/KWin", "reconfigure"]);
   } catch (e) {

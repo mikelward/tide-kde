@@ -174,7 +174,9 @@ After `make install`, this sets Plasma up as tide has it:
 yet (TODO.md). `node scripts/setup.mjs --dry-run` says what it would
 change. Plasma reads its shortcuts as the session starts; `--batch FILE`
 also adds them to FILE for scripts' `kdeshortcut.py` (mikelward/scripts),
-which applies them to the running session, as its `setup-kde` does.
+which applies them to the running session, as its `setup-kde` does. So
+that tide's are there to apply, setup starts the script in the running
+KWin, if it isn't running yet.
 
 ## Settings
 

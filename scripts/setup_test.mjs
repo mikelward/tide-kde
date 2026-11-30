@@ -16,7 +16,9 @@ import {
   lockWallpaper,
   parseEntry,
   plan,
+  scriptPath,
   shortcutEntries,
+  startScript,
 } from "./setup.mjs";
 
 // Plasma 6.7's own bindings, as its kglobalshortcutsrc has them.
@@ -260,4 +262,64 @@ test("setup runs from a checkout reached through a link", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// A KWin over D-Bus that has the scripts in `loaded`, and numbers the next
+// one `next`, keeping each call made of it.
+function fakeKWin(loaded = [], next = 3, throws = false) {
+  const calls = [];
+  const qdbus = (args) => {
+    calls.push(args.join(" "));
+    const [, path, method, ...rest] = args;
+    if (method === "org.kde.kwin.Scripting.isScriptLoaded") return `${loaded.includes(rest[0])}\n`;
+    if (method === "org.kde.kwin.Scripting.loadScript") {
+      if (loaded.includes(rest[1])) return "-1\n";
+      loaded.push(rest[1]);
+      return `${next}\n`;
+    }
+    if (method === "org.kde.kwin.Script.run" && path === `/Scripting/Script${next}`) {
+      // KWin deletes a script that throws
+      if (throws) loaded.splice(loaded.indexOf("tide"), 1);
+      return "";
+    }
+    throw new Error(`unexpected call: ${args.join(" ")}`);
+  };
+  return { qdbus, calls };
+}
+
+test("tide's script starts in this session, and is run before setup returns", () => {
+  const kwin = fakeKWin();
+  assert.equal(startScript(kwin.qdbus, "/data/kwin/scripts/tide/contents/code/main.js"), "started");
+  assert.deepEqual(kwin.calls.slice(1), [
+    "org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript /data/kwin/scripts/tide/contents/code/main.js tide",
+    "org.kde.KWin /Scripting/Script3 org.kde.kwin.Script.run",
+    "org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded tide",
+  ]);
+});
+
+test("tide's script that throws as it starts is reported", () => {
+  assert.equal(startScript(fakeKWin([], 3, true).qdbus, "/data/main.js"), "failed");
+});
+
+test("tide's script already running is left as it is", () => {
+  const kwin = fakeKWin(["tide"]);
+  assert.equal(startScript(kwin.qdbus, "/data/main.js"), "running");
+  assert.equal(kwin.calls.length, 1, kwin.calls.join("\n"));
+});
+
+test("tide's script not installed isn't started", () => {
+  const kwin = fakeKWin();
+  assert.equal(startScript(kwin.qdbus, null), "missing");
+  assert.equal(kwin.calls.length, 1, kwin.calls.join("\n"));
+});
+
+test("tide's script is found where kpackagetool6 puts it, the user's own first", () => {
+  const user = "/home/u/.local/share/kwin/scripts/tide/contents/code/main.js";
+  const system = "/usr/share/kwin/scripts/tide/contents/code/main.js";
+  const has = (...paths) => (p) => paths.includes(p);
+  assert.equal(scriptPath({}, "/home/u", has(user, system)), user);
+  assert.equal(scriptPath({}, "/home/u", has(system)), system);
+  assert.equal(scriptPath({ XDG_DATA_HOME: "/x" }, "/home/u", has("/x/kwin/scripts/tide/contents/code/main.js")),
+    "/x/kwin/scripts/tide/contents/code/main.js");
+  assert.equal(scriptPath({}, "/home/u", has()), null);
 });
