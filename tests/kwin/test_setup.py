@@ -6,7 +6,7 @@ import re
 import subprocess
 import unittest
 
-from harness import ROOT, KWinTest
+from harness import KPACKAGETOOL, ROOT, KWinTest
 
 # Qt's key codes, as KGlobalAccel gives them over D-Bus
 ALT, META, SHIFT = 0x08000000, 0x10000000, 0x02000000
@@ -45,6 +45,24 @@ class SetupTest(KWinTest):
         self.assertIn(ALT | SHIFT | TAB, after["Walk Through Windows (Reverse)"], "what tide doesn't take stays")
         # And Dim Inactive's settings are in
         self.assertEqual(self.qdbus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects.isEffectSupported", "diminactive"), "true")
+
+
+class SetupStartsTideTest(KWinTest):
+    """tide installed but not yet turned on, as on a first setup"""
+    LOAD = None
+
+    def test_tides_keys_are_there_as_setup_returns(self):
+        r = subprocess.run([KPACKAGETOOL, "--type", "KWin/Script", "--install", os.path.join(ROOT, "package")],
+                           env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("tide-zoom", SetupTest.keys(self))
+        r = subprocess.run(["node", os.path.join(ROOT, "scripts", "setup.mjs")], env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Started tide in this session.", r.stdout)
+        # No wait: setup returns once KWin has run the script
+        self.assertIn("tide-zoom", SetupTest.keys(self))
+        self.log.wait(lambda l: "tide-kde: started" in l, "tide started")
 
 
 if __name__ == "__main__":
