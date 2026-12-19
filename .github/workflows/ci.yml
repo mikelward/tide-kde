@@ -1,30 +1,112 @@
 name: ci
+
+# Trusted publishing, per mikelward/lanes's README ("Trusted publishing"): the
+# required `lanes` status is posted by the lanes App, not by this workflow's
+# own check run, so a pull request cannot forge it.
+#
+# pull_request_target, not pull_request: the job definitions load from main,
+# so a pull request editing this file cannot rewrite them into a pass, and the
+# `lanes` environment (restricted to main) admits the jobs that read the App
+# credential. Two rules keep that safe: every job that reads the pull request
+# checks out its merge ref explicitly, and no job that runs its code names
+# `secrets.*` or declares an environment. Its token is read-only, and no job
+# saves a cache.
 on:
   push:
     branches: [main]
-  pull_request:
-permissions:
-  contents: read
+  # `edited` re-runs on a retarget, which changes the diff without changing
+  # the head, so the `lanes` verdict follows the new base.
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number this run reports for.
+
+permissions: {}
+
+# A pull request's newer push cancels its older run; an `edited` run never
+# cancels, since GitHub may start it after the run for a push that followed
+# the edit.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || inputs.pr || github.sha }}
+  cancel-in-progress: ${{ github.event_name != 'push' && github.event.action != 'edited' }}
+
 jobs:
-  test:
+  # Posts a pending `lanes` status before anything else runs. No checkout: it
+  # reads nothing from the pull request.
+  init:
+    name: Initialize lanes status
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: lanes
+    permissions: {}
     steps:
-      - uses: actions/checkout@v4
+      - uses: mikelward/lanes@main
         with:
+          mode: init
+          app-id: ${{ secrets.LANES_APP_ID }}
+          app-private-key: ${{ secrets.LANES_APP_PRIVATE_KEY }}
+
+  # Sorts the change into the code or docs lane (.github/lanes.conf). A
+  # docs-only pull request skips the tests.
+  classify:
+    name: Classify the diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.lane.outputs.docs_only }}
+      base_sha: ${{ steps.lane.outputs.base_sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ (github.event.pull_request.number || inputs.pr) && format('refs/pull/{0}/merge', github.event.pull_request.number || inputs.pr) || '' }}
+          # A fork's merge ref is refused under pull_request_target without
+          # this. Safe here: see the header -- nothing that runs it holds a
+          # secret, a write token or a cache it can save.
+          allow-unsafe-pr-checkout: true
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: mikelward/lanes@main
+        id: lane
+        with:
+          mode: classify
+          pr: ${{ github.event.pull_request.number || inputs.pr }}
+
+  test:
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ (github.event.pull_request.number || inputs.pr) && format('refs/pull/{0}/merge', github.event.pull_request.number || inputs.pr) || '' }}
+          # A fork's merge ref is refused under pull_request_target without
+          # this. Safe here: see the header -- nothing that runs it holds a
+          # secret, a write token or a cache it can save.
+          allow-unsafe-pr-checkout: true
+          persist-credentials: false
+      - uses: actions/checkout@v5
         with:
           repository: mikelward/tideco
           path: tideco
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: mikelward/tide
           path: tide
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
+          # No cache: under pull_request_target it would write the pull
+          # request's files into main's cache scope.
+          package-manager-cache: false
       - run: make lint
       - run: make test
       - run: make test-zones
@@ -36,7 +118,12 @@ jobs:
   # line of packages builds the decoration, and the third the tests' pointer
   # and their stand-in for systemd.
   kwin:
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     container: ubuntu:devel
     steps:
       - run: |
@@ -45,8 +132,13 @@ jobs:
             ca-certificates git kwin-wayland kwin-common kpackagetool6 libkf6config-bin foot qdbus-qt6 libglib2.0-bin dbus python3 nodejs make \
             g++ cmake extra-cmake-modules qt6-base-dev qt6-declarative-dev libkdecorations3-dev libkf6coreaddons-dev libkf6config-dev \
             gcc pkgconf libwayland-dev libwayland-bin plasma-wayland-protocols python3-dbus python3-gi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
+          ref: ${{ (github.event.pull_request.number || inputs.pr) && format('refs/pull/{0}/merge', github.event.pull_request.number || inputs.pr) || '' }}
+          # A fork's merge ref is refused under pull_request_target without
+          # this. Safe here: see the header -- nothing that runs it holds a
+          # secret, a write token or a cache it can save.
+          allow-unsafe-pr-checkout: true
           persist-credentials: false
       # kwin_wayland asks for CAP_SYS_NICE, which a container can't grant,
       # so the kernel won't run it; a copy without the capability runs. It
@@ -58,15 +150,25 @@ jobs:
           LANG: C.UTF-8
   # The layout widget in a real plasmashell on the headless KWin.
   plasma:
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     container: ubuntu:devel
     steps:
       - run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git kwin-wayland kwin-common kpackagetool6 libkf6config-bin plasma-desktop foot qdbus-qt6 libglib2.0-bin dbus python3 nodejs make
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
+          ref: ${{ (github.event.pull_request.number || inputs.pr) && format('refs/pull/{0}/merge', github.event.pull_request.number || inputs.pr) || '' }}
+          # A fork's merge ref is refused under pull_request_target without
+          # this. Safe here: see the header -- nothing that runs it holds a
+          # secret, a write token or a cache it can save.
+          allow-unsafe-pr-checkout: true
           persist-credentials: false
       - run: install -D /usr/bin/kwin_wayland /opt/kwin/kwin_wayland
       - run: make package/contents/code/main.js
@@ -75,3 +177,36 @@ jobs:
           KWIN: /opt/kwin/kwin_wayland
           LANG: C.UTF-8
           TIDE_PLASMA: "1"
+
+  # Publishes the one status the ruleset requires, from the lanes App.
+  finalize:
+    name: Publish the lanes status
+    needs: [init, classify, test, kwin, plasma]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: lanes
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ (github.event.pull_request.number || inputs.pr) && format('refs/pull/{0}/merge', github.event.pull_request.number || inputs.pr) || '' }}
+          # A fork's merge ref is refused under pull_request_target without
+          # this. Safe here: see the header -- nothing that runs it holds a
+          # secret, a write token or a cache it can save.
+          allow-unsafe-pr-checkout: true
+          persist-credentials: false
+      - uses: mikelward/lanes@main
+        with:
+          mode: gate
+          pr: ${{ github.event.pull_request.number || inputs.pr }}
+          classify-result: ${{ needs.classify.result }}
+          base-sha: ${{ needs.classify.outputs.base_sha }}
+          results: >-
+            test=${{ needs.test.result }}
+            kwin=${{ needs.kwin.result }}
+            plasma=${{ needs.plasma.result }}
+          app-id: ${{ secrets.LANES_APP_ID }}
+          app-private-key: ${{ secrets.LANES_APP_PRIVATE_KEY }}
