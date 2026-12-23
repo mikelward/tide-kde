@@ -285,7 +285,7 @@ windows keep Plasma's decoration and its resize zone.
 | A floating window's shadow is its resize zone | yes | The decoration's resize-only borders, as far out as the shadow reaches |
 | The zone with shadows off: 8 px | yes | The same borders, 8 px |
 | A window that casts no shadow has the same zone | yes | The zone follows the setting, not the shadow drawn |
-| A tile's shadow across the master/stack edge drags it; so do a lone window's sides | yes | The script tells the decoration which sides drag |
+| A tile's shadow across any interior column edge drags that edge independently; so do a centered lone window's sides | yes | The script tells the decoration which sides drag (`twocol` and `threecol` adjust only the two adjacent columns; keyboard `mfact`/`nmaster` resets) |
 | Edges at the display's edge, and a stack's rows, don't drag | yes | Those sides get no zone |
 | 4 px either side of a tiled edge with no shadow | differs | 4 px outside the window only (below) |
 | The tiles beside the edge follow the drag | yes | `interactiveMoveResizeStepped` |

@@ -27,6 +27,13 @@ function sameBox(a, b) {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
+function sameList(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 function box(r) {
   return { x: r.x, y: r.y, w: r.width, h: r.height };
 }
@@ -922,10 +929,18 @@ export class Tide {
   dragStarted(w) {
     const g = w.frameGeometry;
     const from = { x: g.x, y: g.y, width: g.width, height: g.height, resize: !!w.resize, last: null, share: null, asked: false };
-    // The main share and the lone window's width as the drag began, which
-    // an edge dragged back to where it was gives back.
+    // The main share, column weights and the lone window's width as the
+    // drag began, which an edge dragged back to where it was gives back.
     const part = this.parts.get(this.placed.get(idOf(w)));
-    if (part) from.share = { mode: part.mode, mfact: part.opts[part.mode]?.mfact, singleWidth: part.singleWidth };
+    if (part) {
+      const o = part.opts[part.mode];
+      from.share = {
+        mode: part.mode,
+        mfact: o?.mfact,
+        colW: Array.isArray(o?.colW) ? o.colW.slice() : undefined,
+        singleWidth: part.singleWidth,
+      };
+    }
     this.dragFrom.set(idOf(w), from);
   }
 
@@ -943,9 +958,9 @@ export class Tide {
     if (this.resized(w, key, from, from.last)) this.relayout(key);
   }
 
-  // Sets the main share of the part at `key`, or its lone window's width,
-  // from tile `w`'s edge having been dragged from box `from` to `now`.
-  // Returns whether either changed.
+  // Sets the main share or column weights of the part at `key`, or its lone
+  // window's width, from tile `w`'s edge having been dragged from box
+  // `from` to `now`. Returns whether anything changed.
   resized(w, key, from, now) {
     const part = this.parts.get(key);
     const ids = this.tiledIn(key).map(idOf);
@@ -963,6 +978,12 @@ export class Tide {
     if (!edge) return false;
     const x = edge === "right" ? now.x + now.width : now.x;
     const opts = part.opts[part.mode];
+    const cols = geometry.colsFor(part.mode, area, ids.length, opts, ids.indexOf(idOf(w)), edge, x);
+    if (cols !== null) {
+      if (sameList(opts.colW, cols.colW)) return false;
+      layout.setCols(part, cols.colW, cols.mfact);
+      return true;
+    }
     const m = geometry.mfactFor(part.mode, area, ids.length, opts, layout.singleRules(part, this.config), ids.indexOf(idOf(w)), edge, x);
     if (m === null || m === opts.mfact) return false;
     layout.setMfact(part, m);
@@ -987,15 +1008,20 @@ export class Tide {
     if (from) from.asked = asked;
   }
 
-  // Gives the part back the main share and lone window's width it had as
-  // a drag began, `share`. Returns whether either changed.
+  // Gives the part back the main share, column weights and lone window's
+  // width it had as a drag began, `share`. Returns whether anything changed.
   restoreShare(part, share) {
     if (!share || share.mode !== part.mode) return false;
     const opts = part.opts[part.mode];
-    const changed = part.singleWidth !== share.singleWidth || (opts && opts.mfact !== share.mfact);
+    const changed = part.singleWidth !== share.singleWidth
+      || (opts && (opts.mfact !== share.mfact || !sameList(opts.colW, share.colW)));
     if (share.singleWidth === undefined) delete part.singleWidth;
     else part.singleWidth = share.singleWidth;
     if (opts && share.mfact !== undefined) opts.mfact = share.mfact;
+    if (opts) {
+      if (Array.isArray(share.colW)) opts.colW = share.colW.slice();
+      else delete opts.colW;
+    }
     return !!changed;
   }
 

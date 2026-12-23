@@ -188,9 +188,8 @@ test("the sides of a tile that a drag moves", () => {
   // With stacks either side, both of the master's sides, and each stack's
   // inner one: the stack goes right, left, right
   assert.deepEqual(all(part("threecol"), 4), [left | right, left, right, left]);
-  // twocol: the last master's right and the stack's left; the masters
-  // share their side equally
-  assert.deepEqual(all(part("twocol"), 3), [0, right, left]);
-  assert.deepEqual(all(part("twocol"), 2), [0, 0]);
+  // twocol: every interior column edge, including between masters
+  assert.deepEqual(all(part("twocol"), 3), [right, left | right, left]);
+  assert.deepEqual(all(part("twocol"), 2), [right, left]);
   assert.deepEqual(all(part("monocle"), 2), [0, 0]);
 });

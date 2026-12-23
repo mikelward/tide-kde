@@ -137,6 +137,50 @@ test("a resize cancelled leaves the tiles as they were", () => {
   assert.equal(box(a)[2], 1056);
 });
 
+test("in twocol, dragging either side of a column moves only that edge and cancel/mfact restore", () => {
+  const { ws, env } = start();
+  const a = ws.open();
+  const b = ws.open();
+  const c = ws.open();
+  env.press("tide-next-layout");
+  env.press("tide-next-layout");
+  const ba = box(a);
+  const bb = box(b);
+  const bc = box(c);
+  // Drag second master's left edge right by 100 px: stack stays put
+  b.drag({ x: bb[0] + 100, width: bb[2] - 100 }, { resize: true });
+  assert.equal(box(a)[2], ba[2] + 100);
+  assert.equal(box(b)[0], bb[0] + 100);
+  assert.deepEqual(box(c), bc);
+  // Dragging second master's right edge and cancelling restores custom colW
+  const afterLeft = [box(a), box(b), box(c)];
+  const began = b.frameGeometry;
+  b.resizeStart();
+  b.resizeStep({ width: began.width + 96 });
+  assert.equal(box(c)[0], bc[0] + 96);
+  b.resizeCancel(began);
+  assert.deepEqual([box(a), box(b), box(c)], afterLeft);
+  // Keyboard mfact resets masters back to equal widths
+  env.press("tide-grow");
+  assert.ok(Math.abs(box(a)[2] - box(b)[2]) <= 1);
+});
+
+test("in threecol, dragging either side of the master moves only that edge", () => {
+  const { ws, env } = start();
+  const a = ws.open();
+  const b = ws.open();
+  const c = ws.open();
+  env.press("tide-next-layout");
+  const ba = box(a);
+  const bb = box(b);
+  const bc = box(c);
+  a.drag({ x: ba[0] - 96, width: ba[2] + 96 }, { resize: true });
+  assert.equal(box(c)[2], bc[2] - 96);
+  assert.deepEqual(box(b), bb);
+  env.press("tide-grow");
+  assert.ok(Math.abs(box(c)[2] - box(b)[2]) <= 1);
+});
+
 test("a lone window's resize cancelled leaves its width as it was", () => {
   const { ws } = start({ outputs: [{ name: "wide", x: 0, y: 0, width: 3440, height: 1440 }] });
   const a = ws.open();
