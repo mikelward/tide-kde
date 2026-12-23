@@ -121,12 +121,27 @@ export function swapMaster(part, ids, id) {
 
 export function mfact(part, delta) {
   const o = part.opts[part.mode];
-  if (o?.mfact !== undefined) o.mfact = Math.round(geometry.clamp(o.mfact + delta, geometry.MFACT_MIN, geometry.MFACT_MAX) * 1000) / 1000;
+  if (o?.mfact !== undefined) {
+    o.mfact = Math.round(geometry.clamp(o.mfact + delta, geometry.MFACT_MIN, geometry.MFACT_MAX) * 1000) / 1000;
+    delete o.colW;
+  }
 }
 
 export function setMfact(part, value) {
   const o = part.opts[part.mode];
-  if (o?.mfact !== undefined) o.mfact = geometry.clamp(value, geometry.MFACT_MIN, geometry.MFACT_MAX);
+  if (o?.mfact !== undefined) {
+    o.mfact = geometry.clamp(value, geometry.MFACT_MIN, geometry.MFACT_MAX);
+    delete o.colW;
+  }
+}
+
+export function setCols(part, colW, mfactValue = null) {
+  const o = part.opts[part.mode];
+  if (!o) return;
+  o.colW = colW.slice();
+  if (mfactValue !== null && mfactValue !== undefined && o.mfact !== undefined) {
+    o.mfact = geometry.clamp(mfactValue, geometry.MFACT_MIN, geometry.MFACT_MAX);
+  }
 }
 
 // The fewest masters each mode with a master takes, as tide's
@@ -135,7 +150,10 @@ export const MIN_MASTERS = { tile: 0, threecol: 1, twocol: 1 };
 
 export function nmaster(part, delta) {
   const o = part.opts[part.mode];
-  if (o?.nmaster !== undefined) o.nmaster = Math.max(MIN_MASTERS[part.mode] ?? 1, o.nmaster + delta);
+  if (o?.nmaster !== undefined) {
+    o.nmaster = Math.max(MIN_MASTERS[part.mode] ?? 1, o.nmaster + delta);
+    delete o.colW;
+  }
 }
 
 // The mode changes to `mode`, keeping the one before as lastMode, for the
@@ -198,11 +216,10 @@ export const FLOATING = -1;
 export const EDGES = { top: 1, left: 2, right: 4, bottom: 8 };
 
 // The sides of tiled window `i` of `n` that a drag moves, as EDGES added
-// up (tide SPEC.md §6.6): those on the edge between the masters and the
-// stack, either side of threecol's centered master, and a lone window's
-// when it isn't as wide as `area`. `box` is the window's own. A stack's
-// rows are equal and twocol's masters share their side, so there's no
-// edge between them; nor has monocle any.
+// up (tide SPEC.md §6.6): every interior vertical column edge (including
+// between twocol's masters), and a lone window's sides when it isn't as
+// wide as `area`. `box` is the window's own. Screen edges are never
+// returned, rows within a column are equal, and monocle has none.
 export function dragEdges(part, n, i, box, area) {
   const { left, right } = EDGES;
   if (n === 1) return box.w < area.w ? left | right : 0;
@@ -223,9 +240,10 @@ export function dragEdges(part, n, i, box, area) {
   }
   if (part.mode === "twocol") {
     const m = geometry.clamp(o.nmaster ?? 2, 1, n);
-    if (m === n) return 0;
+    const ncols = m === n ? m : m + 1;
+    if (ncols < 2) return 0;
     if (i >= m) return left;
-    return i === m - 1 ? right : 0;
+    return (i > 0 ? left : 0) | (i < ncols - 1 ? right : 0);
   }
   return 0;
 }
